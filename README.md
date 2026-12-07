@@ -31,6 +31,17 @@ Short-prompt prefill also improved: at 5.9 GB it was 98.4 tok/s against 82.7 for
 
 Stock was also tried with `--n-cpu-moe` and `--moe-cache-mib` together and with 8 to 16 threads, on an earlier run. None beat stock's best single-mode settings.
 
+### Public benchmarks (GSM8K + HumanEval)
+
+To test on completely unseen public workloads and verify task accuracy alongside speed, we ran **GSM8K** (first 100 test problems) followed immediately by **HumanEval** (all 164 coding problems) on a single `llama-server` instance per configuration (greedy `temp=0`, `enable_thinking=False`, MTP draft length 4 on every engine, ~71k generated tokens per run). Each row compares against the best stock setting at or below that VRAM:
+
+| VRAM | GSM8K (100): stock -> engine | GSM8K accuracy | HumanEval (164): stock -> engine | HumanEval pass@1 |
+|---|---|---|---|---|
+| 5.9 GB | 40.1 -> 71.8 tok/s (+79%) | 80.0% -> 82.0% | 45.3 -> 76.5 tok/s (+69%) | 93.9% -> 91.5% |
+| 7.5 GB | 47.0 -> 89.9 tok/s (+91%) | 78.0% -> 82.0% | 52.5 -> 95.0 tok/s (+81%) | 93.3% -> 92.1% |
+
+At 7.5 GB, stock was tested in both modes: `--n-cpu-moe 20` (7.0 GB: 47.0 tok/s GSM8K / 78.0%, 49.9 tok/s HumanEval / 93.3%) and `--moe-cache-mib 4600` (7.5 GB: 40.5 tok/s GSM8K / 81.0%, 52.5 tok/s HumanEval / 93.3%). Against the same-VRAM stock cache (`--moe-cache-mib 4600`), the engine was **2.22x faster on GSM8K** and **1.81x faster on HumanEval**. Across all 264 problems at 7.5 GB, the engine served **81.4%** of 19.6M expert uses on the GPU with **199,003** background LFU swaps and **0 MiB** of blocking uploads, finishing in **17m 56s** versus **29m 44s** (`--n-cpu-moe 20`) and **30m 24s** (`--moe-cache-mib 4600`). At 5.9 GB on GSM8K, decode ramped from 69.0 tok/s on the first 25 problems to 74.7 tok/s on the last 25 as LFU adapted to math.
+
 ### Without MTP
 
 MTP is a stock feature, so this table shows the engine on its own. Same frozen build, no MTP on any engine, 2 alternating rounds. Stock varied by up to 5.4 tok/s between rounds while the engine stayed within about 1.2, so each stock figure is its faster round, which is the cautious comparison.
@@ -49,7 +60,7 @@ On an earlier build, without overlap or the MTP fix, on LFM2.5-24B-A2B Q4_K_M, w
 ## Limits
 
 - **Not bit-identical to stock.** Stock also disagrees with itself: its CPU and GPU kernels differed by about 0.14 in top-token probability on 30 test contexts. An earlier adaptive build differed from the stock cache by about 0.13, inside that spread. The final build was not run through this logit test. The original 1e-3 logit target is not reachable by any mixed CPU/GPU setup, including stock.
-- **Answer quality:** at 5.9 GB the engine got 58/60 math prompts right, with 0 wrong and 2 with no parsable answer. Stock's cache got 58/60 at 7.6 GB.
+- **Answer quality:** on public benchmarks, the engine matched stock within normal CPU/GPU kernel variance: **82.0%** vs 78.0–81.0% on GSM8K (100) and **91.5–92.1%** vs 93.3–93.9% pass@1 on HumanEval (164). On the 60 custom math prompts, the engine got 58/60 at 5.9 GB (0 wrong, 2 unparsable) vs 58/60 for stock's cache at 7.6 GB.
 - **Stability:** the final build ran a soak of 24 prompts and 2,304 tokens with no crash and no empty or garbled reply. An earlier build ran 252 prompts and 24,192 tokens the same way.
 - **Long prompts:** on an earlier build, prefill showed no gain on a 1,948-token prompt (about 500 tok/s for all). Prompts over 32 tokens use llama.cpp's normal path. The final build was not tested on long prompts.
 - **One laptop, one model.** Results depend on this GPU's upload speed of 8.5 GB/s. A faster link would favour the stock cache. Other engines such as vLLM or ExLlamaV3 were not tested. EAGLE-3 and NVFP4 were not tested.
@@ -82,7 +93,7 @@ cmake --build build -j --target llama-server
 LLAMA_MOE_HOT=results/gemma/hot.txt LLAMA_MOE_LFU=1 LLAMA_MOE_LFU_WEIGHT=1 LLAMA_MOE_OVERLAP=1 build/bin/llama-server -m gemma-4-26B-A4B-it-Q4_0.gguf -ngl 99 -cmoe --moe-cache-mib 3000 -lm none -t 6 --spec-type draft-mtp -md mtp-gemma-4-26B-A4B-it-Q4_0.gguf --spec-draft-n-max 4 -ngld 99
 ```
 
-Reproduce the table with `tools/final.sh` and `tools/matrix_report.py results/gemma/final/m`.
+Reproduce the main table with `tools/final.sh` and `tools/matrix_report.py results/gemma/final/m`. Reproduce the GSM8K + HumanEval benchmarks with `tools/run_benchmarks.sh` (5.9 GB) and `tools/run_benchmarks_8gb.sh` (7.5 GB).
 
 ## Related work
 
