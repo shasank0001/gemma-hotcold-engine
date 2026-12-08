@@ -33,14 +33,17 @@ Stock was also tried with `--n-cpu-moe` and `--moe-cache-mib` together and with 
 
 ### Public benchmarks (GSM8K + HumanEval)
 
-To test on completely unseen public workloads and verify task accuracy alongside speed, we ran **GSM8K** (first 100 test problems) followed immediately by **HumanEval** (all 164 coding problems) on a single `llama-server` instance per configuration (greedy `temp=0`, `enable_thinking=False`, MTP draft length 4 on every engine, ~71k generated tokens per run). Each row compares against the best stock setting at or below that VRAM:
+To test on completely unseen public workloads and verify task accuracy alongside speed, we ran **GSM8K** (first 100 test problems) followed immediately by **HumanEval** (all 164 coding problems) on a single `llama-server` instance per configuration (greedy `temp=0`, `enable_thinking=False`, MTP draft length 4 on every engine, ~71k generated tokens per run). Each row is the **mean of 2 balanced alternating rounds** (Round 1: engine -> stock; Round 2: stock -> engine) and compares against the best stock setting at or below that VRAM:
 
 | VRAM | GSM8K (100): stock -> engine | GSM8K accuracy | HumanEval (164): stock -> engine | HumanEval pass@1 |
 |---|---|---|---|---|
-| 5.9 GB | 40.1 -> 71.8 tok/s (+79%) | 80.0% -> 82.0% | 45.3 -> 76.5 tok/s (+69%) | 93.9% -> 91.5% |
-| 7.5 GB | 47.0 -> 89.9 tok/s (+91%) | 78.0% -> 82.0% | 52.5 -> 95.0 tok/s (+81%) | 93.3% -> 92.1% |
+| 4.0 GB | 35.8 -> 45.0 tok/s (+26%) | 80.0% -> 79.5% | 38.3 -> 47.7 tok/s (+25%) | 93.3% -> 91.5% |
+| 5.9 GB | 40.2 -> 69.3 tok/s (+72%) | 80.0% -> 80.0% | 44.2 -> 73.9 tok/s (+67%) | 93.9% -> 91.8% |
+| 7.5 GB | 46.8 -> 89.0 tok/s (+90%) | 78.0% -> 83.5% | 49.9 -> 93.7 tok/s (+88%) | 93.3% -> 90.9% |
 
-At 7.5 GB, stock was tested in both modes: `--n-cpu-moe 20` (7.0 GB: 47.0 tok/s GSM8K / 78.0%, 49.9 tok/s HumanEval / 93.3%) and `--moe-cache-mib 4600` (7.5 GB: 40.5 tok/s GSM8K / 81.0%, 52.5 tok/s HumanEval / 93.3%). Against the same-VRAM stock cache (`--moe-cache-mib 4600`), the engine was **2.22x faster on GSM8K** and **1.81x faster on HumanEval**. Across all 264 problems at 7.5 GB, the engine served **81.4%** of 19.6M expert uses on the GPU with **199,003** background LFU swaps and **0 MiB** of blocking uploads, finishing in **17m 56s** versus **29m 44s** (`--n-cpu-moe 20`) and **30m 24s** (`--moe-cache-mib 4600`). At 5.9 GB on GSM8K, decode ramped from 69.0 tok/s on the first 25 problems to 74.7 tok/s on the last 25 as LFU adapted to math.
+At **4.0 GB** (`--moe-cache-mib 1100`, 4.01 GB peak vs `--n-cpu-moe 28`, 3.72 GB), the engine already beats stock at 5.35 GB on both benchmarks (45.0 vs 40.2 tok/s on GSM8K; 47.7 vs 44.2 tok/s on HumanEval). Stock's own cache at 4.0 GB (`--moe-cache-mib 1100`) thrashed at ~10 tok/s on a probe and was not run full-length.
+
+At **7.5 GB**, stock was tested in both modes across both rounds: `--n-cpu-moe 20` (7.0 GB: 46.8 tok/s GSM8K / 78.0%, 49.5 tok/s HumanEval / 93.3%) and `--moe-cache-mib 4600` (7.5 GB: 40.1 tok/s GSM8K / 81.0%, 49.9 tok/s HumanEval / 93.3%). Against the same-VRAM stock cache (`--moe-cache-mib 4600`), the engine was **2.22x faster on GSM8K** and **1.88x faster on HumanEval**. Across all 264 problems at 7.5 GB, the engine served **81.4%** of 19.6M expert uses on the GPU with ~199k background LFU swaps and **0 MiB** of blocking uploads, finishing in **18m 11s** (mean) versus **29m 52s** (`--n-cpu-moe 20`) and **31m 30s** (`--moe-cache-mib 4600`). Round-to-round spread was within ±0.1 tok/s at 4.0 GB, ±2.6 tok/s at 5.9 GB, and ±1.4 tok/s at 7.5 GB.
 
 ### Without MTP
 
@@ -60,7 +63,7 @@ On an earlier build, without overlap or the MTP fix, on LFM2.5-24B-A2B Q4_K_M, w
 ## Limits
 
 - **Not bit-identical to stock.** Stock also disagrees with itself: its CPU and GPU kernels differed by about 0.14 in top-token probability on 30 test contexts. An earlier adaptive build differed from the stock cache by about 0.13, inside that spread. The final build was not run through this logit test. The original 1e-3 logit target is not reachable by any mixed CPU/GPU setup, including stock.
-- **Answer quality:** on public benchmarks, the engine matched stock within normal CPU/GPU kernel variance: **82.0%** vs 78.0–81.0% on GSM8K (100) and **91.5–92.1%** vs 93.3–93.9% pass@1 on HumanEval (164). On the 60 custom math prompts, the engine got 58/60 at 5.9 GB (0 wrong, 2 unparsable) vs 58/60 for stock's cache at 7.6 GB.
+- **Answer quality:** across 2 alternating rounds on public benchmarks, the engine matched stock on GSM8K (100) (**79.5–83.5%** mean vs 78.0–81.0% stock) and trailed by ~2 points on HumanEval (164) (**90.9–91.8%** mean pass@1 vs 93.3–93.9% stock). Because async LFU swaps change which experts run on CPU vs GPU depending on timing, greedy engine runs vary slightly between repetitions (1–3 pp), whereas stock is deterministic. On the 60 custom math prompts, the engine got 58/60 at 5.9 GB (0 wrong, 2 unparsable) vs 58/60 for stock's cache at 7.6 GB.
 - **Stability:** the final build ran a soak of 24 prompts and 2,304 tokens with no crash and no empty or garbled reply. An earlier build ran 252 prompts and 24,192 tokens the same way.
 - **Long prompts:** on an earlier build, prefill showed no gain on a 1,948-token prompt (about 500 tok/s for all). Prompts over 32 tokens use llama.cpp's normal path. The final build was not tested on long prompts.
 - **One laptop, one model.** Results depend on this GPU's upload speed of 8.5 GB/s. A faster link would favour the stock cache. Other engines such as vLLM or ExLlamaV3 were not tested. EAGLE-3 and NVFP4 were not tested.
@@ -93,7 +96,7 @@ cmake --build build -j --target llama-server
 LLAMA_MOE_HOT=results/gemma/hot.txt LLAMA_MOE_LFU=1 LLAMA_MOE_LFU_WEIGHT=1 LLAMA_MOE_OVERLAP=1 build/bin/llama-server -m gemma-4-26B-A4B-it-Q4_0.gguf -ngl 99 -cmoe --moe-cache-mib 3000 -lm none -t 6 --spec-type draft-mtp -md mtp-gemma-4-26B-A4B-it-Q4_0.gguf --spec-draft-n-max 4 -ngld 99
 ```
 
-Reproduce the main table with `tools/final.sh` and `tools/matrix_report.py results/gemma/final/m`. Reproduce the GSM8K + HumanEval benchmarks with `tools/run_benchmarks.sh` (5.9 GB) and `tools/run_benchmarks_8gb.sh` (7.5 GB).
+Reproduce the main table with `tools/final.sh` and `tools/matrix_report.py results/gemma/final/m`. Reproduce the 2-round GSM8K + HumanEval benchmarks with `tools/run_benchmarks.sh`, `tools/run_benchmarks_8gb.sh`, `tools/run_benchmarks_all.sh`, and `tools/report_benchmarks.py`.
 
 ## Related work
 
